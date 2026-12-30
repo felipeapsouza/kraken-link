@@ -1,0 +1,66 @@
+<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src http://127.0.0.1:48374; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kraken Link • 0.4</title>
+<style>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:radial-gradient(ellipse at top,#103049,#020817 80%);color:#effaff;font:18px/1.45 'Segoe UI',sans-serif}main{width:min(86%,510px)}small{color:#6de6db;letter-spacing:.14em;font-weight:700}h1{font-size:1.6em}section{border-block:1px solid #28435b;padding:.5em 0}div{display:flex;justify-content:space-between;gap:.6em;padding:.15em 0}b{color:#fff;text-align:right}p{color:#9de0f7;font-size:.9em}.lcd{font-size:5.6vmin;text-align:center;overflow:hidden}.lcd main{width:70%}.lcd h1{display:none}.lcd section{margin-top:.4em}.lcd p{margin:.5em 0 0}
+</style>
+<main><small>KRAKEN LINK • 0.4</small><h1>Temperaturas do CAM</h1>
+<section><div>CPU <b id="cpu">—</b></div><div>GPU <b id="gpu">—</b></div><div>Líquido <b id="liquid">—</b></div></section>
+<p id="state">Aguardando o CAM</p><aside hidden id="panel"><button style="padding:12px 18px;background:#68e3d1;color:#031d2e;border:0;border-radius:24px;font:inherit" id="probe">Testar acesso local</button><p id="result">Somente o LCD envia pulsos. Nenhuma temperatura é enviada.</p></aside></main>
+<script>
+const lcd=new URLSearchParams(location.search).get('kraken')==='1';
+const el=id=>document.getElementById(id),statusLine=s=>el('state').textContent=s;
+if(lcd)document.body.className='lcd';
+const valid=(x,max=130)=>Number.isFinite(x)&&x>0&&x<=max?Math.round(x*10)/10:null;
+const group=a=>Array.isArray(a)&&a.length<=16?a.map(d=>valid(d?.temperature)):[];
+let sample=null,stamp=-Infinity;
+const format=a=>a.map(x=>x===null?'—':x.toFixed(1)+'°').join(' / ')||'—';
+function draw(){
+ for(const id of ['cpu','gpu','liquid']){
+ const a=sample?(id==='liquid'?[sample.liquid]:sample[id]):[];
+ el(id).textContent=format(lcd&&a.length>2?a.slice(0,2):a)+(lcd&&a.length>2?' …':'');
+ el(id).style.fontSize=lcd&&a.length>1?'.73em':'1em';
+ }
+}
+window.nzxt=window.nzxt||{};window.nzxt.v1=window.nzxt.v1||{};
+window.nzxt.v1.onMonitoringDataUpdate=d=>{
+ sample={cpu:group(d?.cpus),gpu:group(d?.gpus),liquid:valid(d?.kraken?.liquidTemperature,90)};
+ stamp=performance.now();draw();
+ statusLine(lcd?'CAM • '+new Date().toLocaleTimeString('pt-BR'):'°C • Sensores na ordem do CAM');
+};
+function fresh(){
+ if(performance.now()-stamp<=3500)return true;
+ sample=null;draw();statusLine('Sem dados recentes');return false;
+}
+setInterval(fresh,1000);
+</script>
+<script>
+/* Independente do desenho e do callback NZXT. Sem estado do visor no protocolo. */
+(()=>{
+ const isScreen=new URLSearchParams(location.search).get('kraken')==='1';
+ if(location.origin!=='https://felipeapsouza.github.io')return;
+ let active=false;
+ async function pulse(){
+  if(active)return;
+  active=true;
+  let delay=30000,timer;
+  try{
+   const ctrl=new AbortController();
+   timer=setTimeout(()=>ctrl.abort(),1000);
+   const response=await fetch('http://127.0.0.1:48374/'+(isScreen?'lcd':'check'),{
+    method:'POST',mode:'cors',credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',
+    signal:ctrl.signal,headers:{'X-Kraken-Link':'test-04','Content-Type':'application/json'},body:'{}'});
+   if(response.status!==204)throw Error();
+   delay=5000;
+   if(!isScreen)document.getElementById('result').textContent='Configuração conectada. Confira os pulsos LCD no terminal.';
+  }catch{
+   if(!isScreen)document.getElementById('result').textContent='Sem confirmação. Verifique receptor e permissão do CAM.';
+  }finally{
+   clearTimeout(timer);active=false;
+   if(isScreen)setTimeout(pulse,delay);
+  }
+ }
+ if(isScreen)setTimeout(pulse,5000);
+ else{document.getElementById('panel').hidden=false;document.getElementById('probe').onclick=pulse}
+})();
+</script></html>
