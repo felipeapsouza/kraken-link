@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="pt-BR"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Kraken Link • Compatibilidade</title>
+<style>
+*{box-sizing:border-box}body{background:radial-gradient(ellipse at top,#102a40,#030912 65%);color:#eefaff;font:15px/1.45 'Segoe UI',sans-serif;margin:0;min-height:100vh}main{max-width:600px;margin:auto;padding:6%}small,b{color:#68e3d1;letter-spacing:.14em;font-weight:600}h1{font-size:34px;letter-spacing:-.04em;margin:8px 0}p{color:#b1c8dc}section{background:#0b1c2b;border:1px solid #223e55;border-radius:18px;padding:6px 18px;margin:22px 0}div{display:flex;flex-wrap:wrap;justify-content:space-between;gap:5px;border-bottom:1px solid #203649;padding:13px 0}div:last-child{border:none}output{color:#8bdbff;overflow-wrap:anywhere}button{padding:14px 18px;border-radius:24px;background:#66efd6;color:#06221f;border:0;font:600 14px 'Segoe UI';margin:4px 4px 4px 0;cursor:pointer}button:disabled{opacity:.45;cursor:default}button+button{background:#233749;color:white}#note{color:#ffdb99}article{text-align:center;padding:0 13vmin;font-size:5vmin}article strong{font-size:14vmin;display:block;line-height:1.4;letter-spacing:-.04em}article p{margin:2vmin 0;font-size:5vmin;overflow-wrap:anywhere}body.lcd{display:grid;place-items:center;overflow:hidden;background:radial-gradient(circle,#0b3043,#010610 70%)}
+</style>
+<main id="config"><small>LABORATÓRIO &nbsp; / &nbsp; 01</small><h1>Kraken Link</h1>
+<p>Teste de escrita local com dados fictícios. Use um arquivo vazio chamado <strong>Kraken-Link-Teste.json</strong> fora do OneDrive.</p>
+<section><div>Contexto seguro<output id="secure"></output></div><div>Seletor de arquivo<output id="picker"></output></div><div>Armazenamento local<output id="db">Verificando…</output></div><div>Autorização<output id="perm">Aguardando</output></div><div>Última escrita confirmada<output id="last">Nenhuma</output></div><div>Fim do teste<output id="end">—</output></div></section>
+<button id="start" disabled>Vincular por 10 min</button><button id="stop" disabled>Parar e desvincular</button>
+<p id="note" role="status">Após vincular, confira se o contador avança no LCD com esta janela fechada.</p>
+<p>Apenas o LCD escreve, a cada 10 segundos. O arquivo é substituído a cada atualização. Nenhuma temperatura real é usada.</p></main>
+<article id="display" hidden><b>KRAKEN LINK</b><strong id="screen">Aguarde</strong><p id="line">Inicializando</p><small id="tag">SIMULAÇÃO</small></article>
+<script>
+'use strict';
+const $=id=>document.getElementById(id),lcd=new URLSearchParams(location.search).get('kraken')==='1';
+const filename='Kraken-Link-Teste.json',marker='Kraken-Link-Lab-01';
+let db,locked=false,next=0,count=0;
+const session=crypto.getRandomValues(new Uint32Array(1))[0].toString(16).padStart(8,'0');
+const clock=t=>new Date(t).toLocaleTimeString('pt-BR',{hour12:false});
+function report(title,detail){
+ if(lcd){$('screen').textContent=title;$('line').textContent=detail}
+ else $('note').textContent=detail;
+}
+function failure(e){report('Pausa',e.name+' • '+(e.reason||'Confira o acesso no CAM.'))}
+function invalid(reason){throw Object.assign(new Error(),{name:'Bloqueado',reason})}
+function openDB(){return new Promise((resolve,reject)=>{
+ const r=indexedDB.open('KrakenLinkLab01',1);
+ r.onupgradeneeded=()=>r.result.createObjectStore('link');
+ r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);r.onblocked=()=>reject(new Error());
+})}
+function record(value){return new Promise((resolve,reject)=>{
+ const t=db.transaction('link',value===undefined?'readonly':'readwrite'),s=t.objectStore('link');
+ const r=value===undefined?s.get('current'):value===null?s.delete('current'):s.put(value,'current');
+ t.oncomplete=()=>resolve(r.result);t.onabort=()=>reject(t.error||new Error());
+})}
+async function inspect(h){
+ if(h.kind!=='file'||h.name!==filename)invalid('Escolha apenas o arquivo de teste.');
+ const f=await h.getFile();
+ if(!f.size)return null;
+ if(f.size>512)invalid('Arquivo não reconhecido.');
+ const v=JSON.parse(await f.text());
+ if(v.marker!==marker||!v.simulado||!Number.isInteger(v.seq))invalid('Use o arquivo vazio fornecido.');
+ return v;
+}
+async function link(){
+ if(locked)return;
+ locked=true;
+ try{
+ const [h]=await window.showOpenFilePicker({multiple:false,types:[{description:'Teste Kraken Link',accept:{'application/json':['.json']}}]});
+ if(h.name!==filename)invalid('Nome incorreto.');
+ if(await h.requestPermission({mode:'readwrite'})!=='granted')invalid('Escrita não autorizada.');
+ await inspect(h);
+ await record({h,until:Date.now()+600000,id:crypto.randomUUID()});
+ report('','Vinculado. Aguarde até 10 segundos e confira o LCD.');
+ }catch(e){failure(e)}finally{locked=false}
+}
+async function tick(){
+ if(locked)return;
+ locked=true;
+ try{
+ const v=await record(),now=Date.now();
+ if(v&&now>=v.until)await record(null);
+ if(!v||now>=v.until){
+ if(lcd)report('Pausa','Sem vínculo ativo');
+ else{$('end').textContent='—';$('perm').textContent='Sem vínculo';$('last').textContent='—'}
+ return;
+ }
+ const perm=await v.h.queryPermission({mode:'readwrite'});
+ if(!lcd){
+ $('perm').textContent=perm==='granted'?'Concedida':perm==='prompt'?'Reautorize':'Negada';
+ $('end').textContent=clock(v.until);
+ if(perm==='granted'){
+ const f=await inspect(v.h);
+ $('last').textContent=f&&f.test===v.id?'LCD '+f.session+' • '+f.seq+' • '+clock(f.at):'Aguardando o LCD';
+ }
+ return;
+ }
+ if(perm!=='granted'){report('Pausa','Reautorize no CAM');return}
+ if(now<next)return;
+ next=now+10000;
+ await inspect(v.h);
+ const data={marker,simulado:true,test:v.id,session,seq:count+1,at:now,cpu:72,gpu:58,liquido:36};
+ const stream=await v.h.createWritable({keepExistingData:false});
+ try{
+ await stream.write(JSON.stringify(data));
+ const current=await record();
+ if(!current||current.id!==v.id||Date.now()>=v.until){await stream.abort();return}
+ await stream.close();
+ }catch(e){try{await stream.abort()}catch{}throw e}
+ const check=await inspect(v.h);
+ if(!check||check.test!==v.id||check.session!==session||check.seq!==data.seq)invalid('Gravação não confirmada.');
+ count++;report('#'+String(count).padStart(2,'0'),clock(now)+' • '+session);
+ }catch(e){failure(e)}finally{locked=false}
+}
+async function boot(){
+ $('config').hidden=lcd;$('display').hidden=!lcd;
+ if(lcd)document.body.className='lcd';
+ const picker=typeof window.showOpenFilePicker==='function';
+ $('secure').textContent=isSecureContext?'Sim':'Não';$('picker').textContent=picker?'Disponível':'Indisponível';
+ if(!isSecureContext){report('Pausa','Use uma URL HTTPS.');return}
+ try{
+ db=await openDB();$('db').textContent='Disponível';
+ if(!lcd){
+ $('start').disabled=!picker;$('start').onclick=link;$('stop').disabled=false;
+ $('stop').onclick=async()=>{try{await record(null);report('','Vínculo removido. O arquivo pode ser apagado.')}catch(e){failure(e)}};
+ if(!picker)report('','O CAM não expôs o seletor de arquivos nesta janela.');
+ }
+ await tick();setInterval(tick,2000);
+ }catch(e){$('db').textContent='Indisponível';failure(e)}
+}
+boot();
+</script></html>
